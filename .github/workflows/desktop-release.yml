@@ -21,7 +21,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build-pkg
-      - run: pnpm --dir frontend exec vitest run __tests__/desktop
+      - run: pnpm --dir frontend exec vitest run __tests__/desktop __tests__/commandline __tests__/components/pages/LoadingPageTiming.spec.tsx
       - name: Verify release version
         run: test "$(node -p "require('./desktop/package.json').version")" = "${GITHUB_REF_NAME#desktop-v}"
       - run: pnpm --dir desktop run pack

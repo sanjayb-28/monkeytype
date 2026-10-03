@@ -6,7 +6,7 @@ This package is a minimal macOS Apple Silicon shell around the upstream Monkeyty
 
 The active app is `sanjayb-28/monkeytype`, branch `electron/offline-upstream`.
 The retired `monkeytype-desktop` repository contains the Tauri port.
-Upstream baseline: `91bd24bb8` from `monkeytypegame/monkeytype`.
+Upstream baseline: `1f43321d8` from `monkeytypegame/monkeytype`.
 
 Use **About → check for updates** or **Monkeytype → Check for updates…**.
 Checks are manual and contact only the GitHub releases API from the main process.

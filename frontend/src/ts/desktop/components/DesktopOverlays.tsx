@@ -5,8 +5,8 @@ import { ScrollToTop } from "../../components/layout/footer/ScrollToTop";
 import { FpsCounter } from "../../components/layout/overlays/FpsCounter";
 import { LoaderBar } from "../../components/layout/overlays/LoaderBar";
 import { Notifications } from "../../components/layout/overlays/Notifications";
+import { showCommandline } from "../../states/commandline";
 import { getIsScreenshotting } from "../../states/core";
-import { showModal } from "../../states/modals";
 import { cn } from "../../utils/cn";
 
 export function DesktopOverlays(): JSXElement {
@@ -22,7 +22,7 @@ export function DesktopOverlays(): JSXElement {
         )}
         aria-label="Open command line"
         tabIndex="-1"
-        onClick={() => showModal("Commandline")}
+        onClick={() => showCommandline()}
       >
         <Fa icon="fa-terminal" />
       </button>

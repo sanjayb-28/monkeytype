@@ -79,4 +79,27 @@ describe("desktop HTML parity", () => {
     expect(navComponent.match(/<AccountXpContainer>/g)).toHaveLength(2);
     expect(navComponent.match(/<AccountXpBar \/>/g)).toHaveLength(1);
   });
+
+  it("mounts the upstream commandline, practice and advanced settings after their migration", async () => {
+    const [desktopModals, desktopMount, desktopHtml] = await Promise.all([
+      readFile(
+        resolve(frontendRoot, "src/ts/desktop/components/DesktopModals.tsx"),
+        "utf8",
+      ),
+      readFile(resolve(frontendRoot, "src/ts/desktop/mount.tsx"), "utf8"),
+      readFile(desktopHtmlPath, "utf8"),
+    ]);
+
+    for (const component of [
+      "CommandlineModal",
+      "PractiseWordsModal",
+      "TheRestModal",
+    ]) {
+      expect(desktopModals).toContain(`<${component} />`);
+      expect(desktopModals).toContain(`../../components/modals/${component}`);
+    }
+    expect(desktopMount).toContain("loadingpage: () => <LoadingPage />");
+    expect(desktopHtml).not.toContain("html/pages/loading.html");
+    expect(desktopHtml).not.toContain("html/desktop-popups.html");
+  });
 });
