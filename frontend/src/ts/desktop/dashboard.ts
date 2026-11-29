@@ -1,7 +1,7 @@
 import type { Mode } from "@monkeytype/schemas/shared";
 import type { ResultFilters } from "@monkeytype/schemas/users";
 
-import type { SnapshotResult } from "../constants/default-snapshot";
+import type { NormalizedLocalResult } from "../collections/results";
 
 export type DashboardStats = {
   averageAccuracy: number;
@@ -21,10 +21,10 @@ const average = (values: number[]): number =>
     : values.reduce((total, value) => total + value, 0) / values.length;
 
 export function filterDashboardResults(
-  results: SnapshotResult<Mode>[],
+  results: NormalizedLocalResult<Mode>[],
   filters: ResultFilters,
   now = Date.now(),
-): SnapshotResult<Mode>[] {
+): NormalizedLocalResult<Mode>[] {
   const enabled = <T extends string>(
     values: Partial<Record<T, boolean>>,
   ): T[] =>
@@ -55,15 +55,15 @@ export function filterDashboardResults(
   const selectedPunctuation = enabledBooleans(filters.punctuation);
   const selectedNumbers = enabledBooleans(filters.numbers);
   const quoteLengthMap = { short: 0, medium: 1, long: 2, thicc: 3 } as const;
-  const selectedQuoteLengths: number[] = enabled(filters.quoteLength).map(
-    (length) => quoteLengthMap[length],
+  const selectedQuoteLengths = new Set<number>(
+    enabled(filters.quoteLength).map((length) => quoteLengthMap[length]),
   );
   const selectedTags = enabled(filters.tags);
   const selectedFunboxes = enabled(filters.funbox);
   const selectedLanguages = enabled(filters.language);
 
   const matchesMode2 = (
-    result: SnapshotResult<Mode>,
+    result: NormalizedLocalResult<Mode>,
     mode: "time" | "words",
     selected: string[],
     standard: string[],
@@ -94,7 +94,7 @@ export function filterDashboardResults(
       selectedPunctuation.includes(result.punctuation) &&
       selectedNumbers.includes(result.numbers) &&
       (result.quoteLength === -1 ||
-        selectedQuoteLengths.includes(result.quoteLength)) &&
+        selectedQuoteLengths.has(result.quoteLength)) &&
       selectedLanguages.includes(result.language) &&
       matchesCollection(selectedTags, result.tags) &&
       matchesCollection(selectedFunboxes, result.funbox) &&
@@ -104,7 +104,7 @@ export function filterDashboardResults(
 }
 
 export function calculateDashboardStats(
-  results: SnapshotResult<Mode>[],
+  results: NormalizedLocalResult<Mode>[],
 ): DashboardStats {
   const lastTen = [...results]
     .sort((left, right) => right.timestamp - left.timestamp)
@@ -132,7 +132,7 @@ const csvEscape = (
     : stringValue;
 };
 
-export function resultsToCsv(results: SnapshotResult<Mode>[]): string {
+export function resultsToCsv(results: NormalizedLocalResult<Mode>[]): string {
   const columns = [
     "timestamp",
     "mode",

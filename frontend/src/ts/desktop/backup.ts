@@ -10,7 +10,8 @@ import { z } from "zod";
 
 import { applyConfig } from "../config/lifecycle";
 import { saveFullConfigToLocalStorage } from "../config/persistence";
-import { getConfig } from "../config/store";
+import { getConfigSnapshot } from "../config/store";
+import { initializeDesktopSession } from "./session";
 import FileStorage, { type StoredFiles } from "../utils/file-storage";
 
 import {
@@ -140,7 +141,7 @@ export async function createDesktopBackup(): Promise<string> {
     version: 3,
     exportedAt: new Date().toISOString(),
     data: loadDesktopData(),
-    config: structuredClone(getConfig),
+    config: getConfigSnapshot(),
     files: await FileStorage.getAllFiles(),
   };
   return JSON.stringify(backup, null, 2);
@@ -163,7 +164,7 @@ export function parseDesktopBackup(serialized: string): DesktopBackup {
       version: 3,
       exportedAt: new Date().toISOString(),
       data: legacy.data as unknown as DesktopData,
-      config: structuredClone(getConfig),
+      config: getConfigSnapshot(),
       files: {},
     };
   }
@@ -176,11 +177,12 @@ export function parseDesktopBackup(serialized: string): DesktopBackup {
 export async function restoreDesktopBackup(serialized: string): Promise<void> {
   const backup = parseDesktopBackup(serialized);
   const previousData = loadDesktopData();
-  const previousConfig = structuredClone(getConfig);
+  const previousConfig = getConfigSnapshot();
   const previousFiles = await FileStorage.getAllFiles();
 
   try {
     await replaceDesktopData(backup.data);
+    await initializeDesktopSession();
     await FileStorage.replaceFiles(backup.files);
     await applyConfig(backup.config);
     saveFullConfigToLocalStorage(true);
@@ -188,8 +190,9 @@ export async function restoreDesktopBackup(serialized: string): Promise<void> {
     await Promise.allSettled([
       replaceDesktopData(previousData),
       FileStorage.replaceFiles(previousFiles),
-      applyConfig(previousConfig),
     ]);
+    await initializeDesktopSession();
+    await applyConfig(previousConfig);
     saveFullConfigToLocalStorage(true);
     throw error;
   }

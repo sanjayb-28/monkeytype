@@ -4,15 +4,15 @@ import type {
 } from "@monkeytype/schemas/configs";
 import type { Mode } from "@monkeytype/schemas/shared";
 
+import { areUnsortedArraysEqual } from "@monkeytype/util/arrays";
 import { For, JSXElement, Show } from "solid-js";
 import { envConfig } from "virtual:env-config";
 
+import { isAuthenticated } from "../../auth/state";
 import { setConfig, setQuoteLengthAll } from "../../config/setters";
 import { getConfig } from "../../config/store";
-import { restartTestEvent } from "../../events/test";
-import { isAuthenticated } from "../../states/core";
 import { showModal } from "../../states/modals";
-import { areUnsortedArraysEqual } from "../../utils/arrays";
+import { restartTest } from "../../test/test-logic";
 import { AnimatedModal } from "../common/AnimatedModal";
 import { Button } from "../common/Button";
 import { Separator } from "../common/Separator";
@@ -59,7 +59,7 @@ export function MobileTestConfigModal(): JSXElement {
   const handleModeClick = (mode: Mode) => {
     if (mode === getConfig.mode) return;
     setConfig("mode", mode);
-    restartTestEvent.dispatch();
+    void restartTest();
   };
 
   const handleTimeClick = (time: number | "custom") => {
@@ -67,7 +67,7 @@ export function MobileTestConfigModal(): JSXElement {
       showModal("TestDuration");
     } else {
       setConfig("time", time);
-      restartTestEvent.dispatch();
+      void restartTest();
     }
   };
 
@@ -76,14 +76,14 @@ export function MobileTestConfigModal(): JSXElement {
       showModal("CustomWordAmount");
     } else {
       setConfig("words", words);
-      restartTestEvent.dispatch();
+      void restartTest();
     }
   };
 
   const handleQuoteLengthClick = (value: string, e: MouseEvent) => {
     if (value === "all") {
       if (setQuoteLengthAll()) {
-        restartTestEvent.dispatch();
+        void restartTest();
       }
     } else if (value === "-2") {
       showModal("QuoteSearch");
@@ -98,7 +98,7 @@ export function MobileTestConfigModal(): JSXElement {
       }
 
       if (setConfig("quoteLength", arr)) {
-        restartTestEvent.dispatch();
+        void restartTest();
       }
     }
   };
@@ -125,7 +125,7 @@ export function MobileTestConfigModal(): JSXElement {
           disabled={isPunctuationDisabled()}
           onClick={() => {
             setConfig("punctuation", !getConfig.punctuation);
-            restartTestEvent.dispatch();
+            void restartTest();
           }}
         />
         <MCButton
@@ -134,7 +134,7 @@ export function MobileTestConfigModal(): JSXElement {
           disabled={isPunctuationDisabled()}
           onClick={() => {
             setConfig("numbers", !getConfig.numbers);
-            restartTestEvent.dispatch();
+            void restartTest();
           }}
         />
       </div>

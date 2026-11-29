@@ -5,6 +5,9 @@ const prohibitedSignatures = [
   "@firebase/auth",
   "firebaseLocalStorageDb",
   "securetoken.googleapis.com",
+  "cdn.intergient.com",
+  "api.enthusiastgaming.net",
+  "www.googletagmanager.com",
   "vendor-firebase",
   "vendor-sentry",
 ];

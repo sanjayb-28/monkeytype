@@ -9,7 +9,7 @@ import {
   Show,
 } from "solid-js";
 
-import type { SnapshotResult } from "../../constants/default-snapshot";
+import type { NormalizedLocalResult } from "../../collections/results";
 
 import {
   createResultsQueryState,
@@ -18,21 +18,19 @@ import {
 } from "../../collections/results";
 import AsyncContent from "../../components/common/AsyncContent";
 import { Button } from "../../components/common/Button";
-import { Page } from "../../components/common/Page";
 import { Charts } from "../../components/pages/account/Charts";
 import { Filters } from "../../components/pages/account/Filters";
 import { Table } from "../../components/pages/account/Table";
 import { TestStats } from "../../components/pages/account/TestStats";
 import { UserProfile } from "../../components/pages/profile/UserProfile";
-import * as DB from "../../db";
+import { createTrigger } from "../../hooks/createTrigger";
+import { getUserData } from "../../queries/user";
 import {
   showErrorNotification,
   showSuccessNotification,
 } from "../../states/notifications";
 import { filters, setFilters } from "../../states/result-filters";
 import { showSimpleModal } from "../../states/simple-modal";
-import { getSnapshot } from "../../states/snapshot";
-import { qs } from "../../utils/dom";
 import {
   createDesktopBackup,
   parseDesktopBackup,
@@ -41,12 +39,13 @@ import {
 import { filterDashboardResults, resultsToCsv } from "../dashboard";
 import { openTextFile, saveTextFile } from "../native-files";
 import { reloadDesktopApp } from "../native-window";
+import { initializeDesktopSession } from "../session";
 import { clearDesktopData, loadDesktopData } from "../storage";
 
 export function DesktopAccountPage(): JSXElement {
   const [data, setData] = createSignal(loadDesktopData());
   const [sorting, setSorting] = createSignal<{
-    field: keyof SnapshotResult<Mode>;
+    field: keyof NormalizedLocalResult<Mode>;
     direction: "asc" | "desc";
   }>({
     direction: "desc",
@@ -56,6 +55,8 @@ export function DesktopAccountPage(): JSXElement {
   const [selectedResultId, setSelectedResultId] = createSignal<string | null>(
     null,
   );
+
+  const [scrollToSelectedRow, requestScrollToSelectedRow] = createTrigger();
 
   const refresh = (): void => {
     setData(loadDesktopData());
@@ -148,7 +149,10 @@ export function DesktopAccountPage(): JSXElement {
       buttonText: "clear",
       execFn: async () => {
         await clearDesktopData();
-        await Promise.all([DB.initSnapshot(), refreshDesktopResults()]);
+        await Promise.all([
+          initializeDesktopSession(),
+          refreshDesktopResults(),
+        ]);
         return {
           status: "success",
           message: "Local typing data cleared",
@@ -163,119 +167,113 @@ export function DesktopAccountPage(): JSXElement {
       Math.max(visibleResults(), Math.ceil((event.index + 1) / 10) * 10),
     );
     setSelectedResultId(event._id);
-    requestAnimationFrame(() => {
-      qs(`#resultList tbody tr:nth-child(${event.index + 1})`)?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    });
+    requestScrollToSelectedRow();
   };
 
   return (
-    <Page id="account">
-      <div class="desktopDashboard flex flex-col gap-8">
-        <Show when={getSnapshot()} fallback="no local profile found">
-          {(profile) => (
-            <UserProfile
-              profile={profile()}
-              isAccountPage
-              hideLeaderboards
-              accountActions={
-                <>
-                  <Button
-                    fa={{ icon: "fa-download", fixedWidth: true }}
-                    balloon={{
-                      text: "Export local backup",
-                      position: "left",
-                    }}
-                    class="h-full rounded-none rounded-tr text-sub hover:text-bg"
-                    onClick={() => void exportBackup()}
-                  />
-                  <Button
-                    fa={{ icon: "fa-upload", fixedWidth: true }}
-                    balloon={{
-                      text: "Restore local backup",
-                      position: "left",
-                    }}
-                    class="h-full rounded-none rounded-br text-sub hover:text-bg"
-                    onClick={() => void chooseBackup()}
-                  />
-                </>
-              }
-            />
-          )}
-        </Show>
-
-        <Filters filters={filters} onChangeFilters={setFilters} />
-
-        <Show
-          when={filteredResults().length > 0}
-          fallback={
-            <div class="grid min-h-60 place-items-center text-center text-sub">
-              <div>
-                <div class="mb-2 text-2xl text-text">no matching tests</div>
-                <div>Adjust the filters or complete another typing test.</div>
-              </div>
-            </div>
-          }
-        >
-          <Charts
-            filters={filters}
-            queryState={queryState}
-            onHistoryChartClick={selectChartResult}
-          />
-
-          <TestStats queryState={queryState} />
-
-          <div class="grid grid-cols-3">
-            <Button
-              fa={{ icon: "fa-file-csv" }}
-              text="export CSV"
-              class="col-start-3 w-full"
-              disabled={filteredResults().length === 0}
-              onClick={() => void exportCsv()}
-            />
-          </div>
-
-          <AsyncContent collections={{ resultsQuery }}>
-            {({ resultsQueryData }) => (
+    <div class="desktopDashboard flex flex-col gap-8">
+      <Show when={getUserData()} fallback="no local profile found">
+        {(profile) => (
+          <UserProfile
+            profile={profile()}
+            isAccountPage
+            hideLeaderboards
+            accountActions={
               <>
-                <Table
-                  data={resultsQueryData().slice(0, visibleResults())}
-                  onSortingChange={setSorting}
-                  selectedRowId={selectedResultId}
+                <Button
+                  fa={{ icon: "fa-download", fixedWidth: true }}
+                  balloon={{
+                    text: "Export local backup",
+                    position: "left",
+                  }}
+                  class="h-full rounded-none rounded-tr text-sub hover:text-bg"
+                  onClick={() => void exportBackup()}
                 />
                 <Button
-                  text="load more"
-                  disabled={
-                    resultsQuery.isLoading ||
-                    resultsQueryData().length <= visibleResults()
-                  }
-                  onClick={() => setVisibleResults((current) => current + 10)}
-                  class="w-full text-center"
+                  fa={{ icon: "fa-upload", fixedWidth: true }}
+                  balloon={{
+                    text: "Restore local backup",
+                    position: "left",
+                  }}
+                  class="h-full rounded-none rounded-br text-sub hover:text-bg"
+                  onClick={() => void chooseBackup()}
                 />
               </>
-            )}
-          </AsyncContent>
-        </Show>
+            }
+          />
+        )}
+      </Show>
 
-        <section class="grid gap-3 border-t border-sub pt-8">
-          <div>
-            <div class="text-xl text-text">local data</div>
-            <div class="text-em-xs text-sub">
-              Back up your data before clearing it. Deleted history cannot be
-              recovered.
+      <Filters filters={filters} onChangeFilters={setFilters} />
+
+      <Show
+        when={filteredResults().length > 0}
+        fallback={
+          <div class="grid min-h-60 place-items-center text-center text-sub">
+            <div>
+              <div class="mb-2 text-2xl text-text">no matching tests</div>
+              <div>Adjust the filters or complete another typing test.</div>
             </div>
           </div>
+        }
+      >
+        <Charts
+          filters={filters}
+          queryState={queryState}
+          onHistoryChartClick={selectChartResult}
+        />
+
+        <TestStats queryState={queryState} />
+
+        <div class="grid grid-cols-3">
           <Button
-            fa={{ icon: "fa-trash" }}
-            text="clear typing data"
-            disabled={allResults().length === 0}
-            class="justify-self-start"
-            onClick={confirmClearHistory}
+            fa={{ icon: "fa-file-csv" }}
+            text="export CSV"
+            class="col-start-3 w-full"
+            disabled={filteredResults().length === 0}
+            onClick={() => void exportCsv()}
           />
-        </section>
-      </div>
-    </Page>
+        </div>
+
+        <AsyncContent collections={{ resultsQuery }}>
+          {({ resultsQueryData }) => (
+            <>
+              <Table
+                data={resultsQueryData().slice(0, visibleResults())}
+                onSortingChange={setSorting}
+                selectedRowId={selectedResultId}
+                scrollToSelectedRow={scrollToSelectedRow}
+              />
+              <Button
+                text="load more"
+                disabled={
+                  resultsQuery.isLoading ||
+                  resultsQueryData().length <= visibleResults()
+                }
+                onClick={() => setVisibleResults((current) => current + 10)}
+                class="w-full text-center"
+              />
+            </>
+          )}
+        </AsyncContent>
+      </Show>
+
+      <section class="grid gap-3 border-t border-sub pt-8">
+        <div>
+          <div class="text-xl text-text">local data</div>
+          <div class="text-em-xs text-sub">
+            Back up your data before clearing it. Deleted history cannot be
+            recovered.
+          </div>
+        </div>
+        <Button
+          fa={{ icon: "fa-trash" }}
+          text="clear typing data"
+          disabled={allResults().length === 0}
+          class="justify-self-start"
+          onClick={confirmClearHistory}
+        />
+      </section>
+    </div>
   );
 }

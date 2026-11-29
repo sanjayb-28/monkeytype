@@ -1,23 +1,18 @@
-export const adBlock = false;
-export const cookieBlocker = false;
 export async function checkAdblock(): Promise<void> {
   return undefined;
 }
 export async function checkCookieblocker(): Promise<void> {
   return undefined;
 }
-export async function reinstate(): Promise<boolean> {
+export async function reinstateAds(): Promise<boolean> {
   return false;
 }
-export async function renderResult(): Promise<void> {
+export async function renderResultAds(): Promise<void> {
   return undefined;
-}
-export function updateFooterAndVerticalAds(_visible: boolean): void {
-  return;
 }
 export function showConsentPopup(): void {
   return;
 }
-export function destroyResult(): void {
+export function destroyResultAds(): void {
   return;
 }

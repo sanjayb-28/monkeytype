@@ -4,14 +4,15 @@ import {
 } from "@monkeytype/schemas/users";
 import { JSXElement, Show } from "solid-js";
 
-import { getFormatting } from "../../../states/core";
+import { formatRank } from "../../../utils/format";
 import { formatTopPercentage } from "../../../utils/misc";
+import { DeepReadonly } from "../../../utils/types";
 import { ActivityCalendar } from "./ActivityCalendar";
 import { PbCard } from "./PbCard";
 import { UserDetails } from "./UserDetails";
 
 export function UserProfile(props: {
-  profile: UserProfileType;
+  profile: DeepReadonly<UserProfileType>;
   isAccountPage?: true;
   accountActions?: JSXElement;
   hideLeaderboards?: boolean;
@@ -71,8 +72,6 @@ function LeaderboardPosition(props: {
   top15?: RankAndCount;
   top60?: RankAndCount;
 }): JSXElement {
-  const format = getFormatting;
-
   return (
     <Show when={props.top15 !== undefined || props.top60 !== undefined}>
       <div class="grid w-full grid-cols-1 items-center gap-4 rounded bg-sub-alt p-4 text-sub md:grid-cols-2 lg:grid-cols-3">
@@ -83,7 +82,7 @@ function LeaderboardPosition(props: {
           <div class="grid grid-cols-2 gap-x-4">
             <div class="justify-self-end">15 seconds</div>
             <div class="row-span-2 text-3xl text-text">
-              {format().rank(props.top15?.rank)}
+              {formatRank(props.top15?.rank)}
             </div>
             <div class="justify-self-end text-xs">
               {formatTopPercentage(props.top15)}
@@ -94,7 +93,7 @@ function LeaderboardPosition(props: {
           <div class="grid grid-cols-2 gap-x-4">
             <div class="justify-self-end">60 seconds</div>
             <div class="row-span-2 text-3xl text-text">
-              {format().rank(props.top60?.rank)}
+              {formatRank(props.top60?.rank)}
             </div>
             <div class="justify-self-end text-xs">
               {formatTopPercentage(props.top60)}

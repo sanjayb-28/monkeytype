@@ -1,14 +1,17 @@
 import type { ResultMinified } from "@monkeytype/schemas/results";
 import type { Mode } from "@monkeytype/schemas/shared";
 
-import type { SnapshotResult } from "../constants/default-snapshot";
+import type { NormalizedLocalResult } from "../collections/results";
 
 export type DesktopResultInput = Omit<
-  SnapshotResult<Mode>,
+  NormalizedLocalResult<Mode>,
   "dayTimestamp" | "name" | "timeTyping" | "words"
 > &
   Partial<
-    Pick<SnapshotResult<Mode>, "dayTimestamp" | "name" | "timeTyping" | "words">
+    Pick<
+      NormalizedLocalResult<Mode>,
+      "dayTimestamp" | "name" | "timeTyping" | "words"
+    >
   >;
 
 const startOfLocalDay = (timestamp: number): number => {
@@ -18,7 +21,7 @@ const startOfLocalDay = (timestamp: number): number => {
 };
 
 const calculateTimeTyping = (
-  result: ResultMinified | DesktopResultInput | SnapshotResult<Mode>,
+  result: ResultMinified | DesktopResultInput | NormalizedLocalResult<Mode>,
 ): number => {
   let timeTyping = 0;
   if (
@@ -43,9 +46,9 @@ const calculateTimeTyping = (
 };
 
 export function normalizeResult(
-  input: ResultMinified | DesktopResultInput | SnapshotResult<Mode>,
+  input: ResultMinified | DesktopResultInput | NormalizedLocalResult<Mode>,
   knownTagIds?: Set<string>,
-): SnapshotResult<Mode> {
+): NormalizedLocalResult<Mode> {
   const result = structuredClone(input);
 
   result.bailedOut ??= false;
@@ -75,5 +78,5 @@ export function normalizeResult(
     timeTyping: calculateTimeTyping(result),
     words: Math.round((result.wpm / 60) * result.testDuration),
     dayTimestamp: startOfLocalDay(result.timestamp),
-  } as SnapshotResult<Mode>;
+  } as NormalizedLocalResult<Mode>;
 }

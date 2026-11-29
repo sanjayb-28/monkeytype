@@ -2,23 +2,27 @@ import { PersonalBest, PersonalBests } from "@monkeytype/schemas/shared";
 import { formatDate } from "date-fns/format";
 import { createMemo, For, type JSXElement, Show } from "solid-js";
 
-import { getFormatting } from "../../../states/core";
+import { getConfig } from "../../../config/store";
 import { showPbTablesModal } from "../../../states/pb-tables-modal";
+import {
+  formatAccuracy,
+  formatPercentage,
+  formatTypingSpeed,
+} from "../../../utils/format";
+import { DeepReadonly } from "../../../utils/types";
 import { Button } from "../../common/Button";
 
 export function PbCard<M extends "time" | "words">(props: {
   mode: M;
   mode2: string[];
-  pbs: PersonalBests[M];
+  pbs: DeepReadonly<PersonalBests[M]>;
   isAccountPage?: true;
 }): JSXElement {
-  const format = getFormatting;
-
   const bests = createMemo(() =>
     props.mode2.map((mode) => {
       const pbArray = props.pbs[mode] ?? [];
 
-      const best = pbArray.reduce<PersonalBest | undefined>(
+      const best = pbArray.reduce<DeepReadonly<PersonalBest> | undefined>(
         (max, current) => (current.wpm > (max?.wpm ?? 0) ? current : max),
         undefined,
       );
@@ -47,12 +51,12 @@ export function PbCard<M extends "time" | "words">(props: {
                   {item.mode2} {props.mode === "time" ? "seconds" : "words"}
                 </div>
                 <div class="text-4xl">
-                  {format().typingSpeed(item.pb?.wpm, {
+                  {formatTypingSpeed(item.pb?.wpm, {
                     showDecimalPlaces: false,
                   })}
                 </div>
                 <div class="text-xl opacity-75">
-                  {format().accuracy(item.pb?.acc, {
+                  {formatAccuracy(item.pb?.acc, {
                     showDecimalPlaces: false,
                   })}
                 </div>
@@ -64,12 +68,12 @@ export function PbCard<M extends "time" | "words">(props: {
                     {item.mode2} {props.mode === "time" ? "seconds" : "words"}
                   </div>
                   <div>
-                    {format().typingSpeed(item.pb?.wpm)}{" "}
-                    {format().typingSpeedUnit}
+                    {formatTypingSpeed(item.pb?.wpm)}{" "}
+                    {getConfig.typingSpeedUnit}
                   </div>
-                  <div>{format().typingSpeed(item.pb?.raw)} raw</div>
-                  <div>{format().accuracy(item.pb?.acc)} acc</div>
-                  <div>{format().percentage(item.pb?.consistency)} con</div>
+                  <div>{formatTypingSpeed(item.pb?.raw)} raw</div>
+                  <div>{formatAccuracy(item.pb?.acc)} acc</div>
+                  <div>{formatPercentage(item.pb?.consistency)} con</div>
                   <div class="text-sub">
                     {formatDate(item.pb?.timestamp ?? 0, "dd MMM yyyy")}
                   </div>

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SnapshotResult } from "../../src/ts/constants/default-snapshot";
+import type { NormalizedLocalResult } from "../../src/ts/collections/results";
 import defaultResultFilters from "../../src/ts/constants/default-result-filters";
 import { normalizeResult } from "../../src/ts/desktop/result-normalization";
 import {
@@ -14,8 +14,8 @@ const databaseNames: string[] = [];
 const now = new Date(2026, 7, 8, 12).getTime();
 
 const result = (
-  overrides: Partial<SnapshotResult<"words">> = {},
-): SnapshotResult<"words"> => ({
+  overrides: Partial<NormalizedLocalResult<"words">> = {},
+): NormalizedLocalResult<"words"> => ({
   _id: crypto.randomUUID(),
   acc: 98,
   afkDuration: 0,
@@ -260,7 +260,7 @@ describe("desktop storage", () => {
     const invalid = {
       ...result(),
       chartData: () => undefined,
-    } as unknown as SnapshotResult<"words">;
+    } as unknown as NormalizedLocalResult<"words">;
 
     await expect(storage.save({ appendResult: invalid })).rejects.toThrow();
     await storage.save({ appendResult: result() });

@@ -3,9 +3,10 @@ import { envConfig } from "virtual:env-config";
 
 import { getIsScreenshotting } from "../../../states/core";
 import { showModal } from "../../../states/modals";
-import { getFocus } from "../../../states/test";
+import { isFocusMode } from "../../../states/test";
 import { cn } from "../../../utils/cn";
 import { Button } from "../../common/Button";
+import { isLoadingShown } from "../../core/PageSwitcher";
 import { Keytips } from "./Keytips";
 import { ThemeIndicator } from "./ThemeIndicator";
 import { VersionButton } from "./VersionButton";
@@ -24,14 +25,15 @@ function WebFooter(): JSXElement {
       class={cn("relative text-xs text-sub", {
         "opacity-0": getIsScreenshotting(),
       })}
+      data-focused={isFocusMode() ? "" : undefined}
+      inert={isLoadingShown()}
     >
       <Keytips />
 
       <div
-        class="-m-2 flex justify-between gap-8 transition-opacity"
-        classList={{
-          "opacity-0": getFocus(),
-        }}
+        class={cn("-m-2 flex justify-between gap-8 transition-opacity", {
+          "opacity-0": isFocusMode(),
+        })}
       >
         <div class="grid grid-cols-1 justify-items-start xs:grid-cols-2 sm:grid-cols-4 lg:flex">
           <Button
@@ -128,7 +130,7 @@ function DesktopFooter(): JSXElement {
       <Keytips />
       <div
         class={cn("flex justify-between transition-opacity", {
-          "opacity-0": getFocus(),
+          "opacity-0": isFocusMode(),
         })}
       >
         <span>local-only macOS app</span>

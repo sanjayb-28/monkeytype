@@ -10,23 +10,19 @@ import {
 import { envConfig } from "virtual:env-config";
 
 import { usePendingConnectionsQuery } from "../../../collections/connections";
-import { restartTestEvent } from "../../../events/test";
 import { createEffectOn } from "../../../hooks/effects";
 import { useRefWithUtils } from "../../../hooks/useRefWithUtils";
-import {
-  prefetchAboutPage,
-  prefetchLeaderboardPage,
-} from "../../../queries/prefetch";
 import { getServerConfigurationQueryOptions } from "../../../queries/server-configuration";
-import { getActivePage } from "../../../states/core";
+import { getUserData } from "../../../queries/user";
 import {
   getAccountButtonSpinner,
   getAnimatedLevel,
   setAnimatedLevel,
 } from "../../../states/header";
 import { showModal } from "../../../states/modals";
-import { getSnapshot } from "../../../states/snapshot";
-import { getFocus } from "../../../states/test";
+import { getRoutePage } from "../../../states/router";
+import { isFocusMode } from "../../../states/test";
+import { restartTest } from "../../../test/test-logic";
 import { cn } from "../../../utils/cn";
 import { getLevelFromTotalXp } from "../../../utils/levels";
 import { Anime } from "../../common/anime";
@@ -63,26 +59,30 @@ function WebNav(): JSXElement {
 
   const buttonClass = () =>
     cn("aspect-square", {
-      "opacity-(--nav-focus-opacity)": getFocus(),
+      "opacity-(--nav-focus-opacity)": isFocusMode(),
     });
 
-  createEffectOn(getSnapshot, (snapshot) => {
-    if (snapshot === undefined) {
-      setAnimatedLevel(0);
-      return;
-    }
-    setAnimatedLevel(getLevelFromTotalXp(snapshot.xp ?? 0));
-  });
+  // on sign in and out only: XP gains animate the level through the XP bar
+  createEffectOn(
+    () => getUserData()?.uid,
+    (uid) => {
+      if (uid === undefined) {
+        setAnimatedLevel(0);
+        return;
+      }
+      setAnimatedLevel(getLevelFromTotalXp(getUserData()?.xp ?? 0));
+    },
+  );
 
   const showFriendsNotificationBubble = createMemo((): boolean => {
     return pendingConnections().length > 0;
   });
 
   const showAlertsNotificationBubble = createMemo((): boolean => {
-    const snapshot = getSnapshot();
-    if (snapshot === undefined) return false;
+    const userData = getUserData();
+    if (userData === undefined) return false;
 
-    return snapshot.inboxUnreadSize > 0;
+    return userData.inboxUnreadSize > 0;
   });
 
   const serverConfig = useQuery(() => getServerConfigurationQueryOptions());
@@ -97,14 +97,13 @@ function WebNav(): JSXElement {
           icon: "fa-keyboard",
           fixedWidth: true,
         }}
-        router-link
-        href="/"
+        to="/"
         class={buttonClass()}
         dataset={{
           "data-nav-item": "test",
         }}
         onClick={() => {
-          if (getActivePage() === "test") restartTestEvent.dispatch();
+          if (getRoutePage() === "test") void restartTest();
         }}
       />
       <Button
@@ -113,15 +112,11 @@ function WebNav(): JSXElement {
           icon: "fa-crown",
           fixedWidth: true,
         }}
-        router-link
         dataset={{
           "data-nav-item": "leaderboards",
         }}
         class={buttonClass()}
-        href="/leaderboards"
-        onMouseEnter={() => {
-          prefetchLeaderboardPage();
-        }}
+        to="/leaderboards"
       />
       <Button
         variant="text"
@@ -133,11 +128,7 @@ function WebNav(): JSXElement {
         dataset={{
           "data-nav-item": "about",
         }}
-        href="/about"
-        router-link
-        onMouseEnter={() => {
-          prefetchAboutPage();
-        }}
+        to="/about"
       />
       <Button
         variant="text"
@@ -146,11 +137,10 @@ function WebNav(): JSXElement {
           fixedWidth: true,
         }}
         class={buttonClass()}
-        href="/settings"
+        to="/settings"
         dataset={{
           "data-nav-item": "settings",
         }}
-        router-link
       />
       <div class="grow"></div>
       <Button
@@ -174,7 +164,7 @@ function WebNav(): JSXElement {
       </Button>
       <AnimePresence exitBeforeEnter>
         <Show
-          when={getSnapshot()}
+          when={getUserData()}
           fallback={
             <Anime
               initial={{ opacity: 0 }}
@@ -184,7 +174,7 @@ function WebNav(): JSXElement {
               <Show when={showLoginButton()}>
                 <Button
                   variant="text"
-                  href="/login"
+                  to="/login"
                   dataset={{
                     "data-nav-item": "login",
                   }}
@@ -193,7 +183,6 @@ function WebNav(): JSXElement {
                     variant: "regular",
                     fixedWidth: true,
                   }}
-                  router-link
                   class={buttonClass()}
                 />
               </Show>
@@ -204,14 +193,7 @@ function WebNav(): JSXElement {
             <AccountXpContainer>
               <div
                 ref={accountMenuRef}
-                class={cn(
-                  "relative",
-                  !getFocus() &&
-                    "hover:**:data-[ui-element='accountMenu']:pointer-events-auto hover:**:data-[ui-element='accountMenu']:opacity-100",
-                  "has-focus-visible:**:data-[ui-element='accountMenu']:pointer-events-auto has-focus-visible:**:data-[ui-element='accountMenu']:opacity-100",
-                  getAccountMenuOpen() &&
-                    "**:data-[ui-element='accountMenu']:pointer-events-auto **:data-[ui-element='accountMenu']:opacity-100",
-                )}
+                class="group/account-menu relative"
                 // oxlint-disable-next-line react/no-unknown-property
                 on:click={(e: MouseEvent) => {
                   if (isCoarse()) {
@@ -229,11 +211,14 @@ function WebNav(): JSXElement {
                   variant="text"
                   class={cn(
                     "h-full",
-                    "hover:**:data-[ui-element='userLevel']:bg-(--themable-button-hover-text)",
-                    { "opacity-(--nav-focus-opacity)": getFocus() },
+                    // the level badge's background reads this var: swap it
+                    // on hover instead of targeting the badge with a
+                    // descendant selector, which every element would be tested
+                    // against on each style recalc
+                    "hover:[--themable-button-text:var(--themable-button-hover-text)]",
+                    { "opacity-(--nav-focus-opacity)": isFocusMode() },
                   )}
-                  href="/account"
-                  router-link
+                  to="/account"
                   dataset={{
                     "data-nav-item": "account",
                   }}
@@ -250,6 +235,14 @@ function WebNav(): JSXElement {
                   />
                 </Button>
                 <AccountMenu
+                  class={cn(
+                    // group variants: only the menu is tested against these
+                    // selectors, unlike descendant (`**:`) variants
+                    !isFocusMode() &&
+                      "group-hover/account-menu:pointer-events-auto group-hover/account-menu:opacity-100",
+                    "group-has-focus-visible/account-menu:pointer-events-auto group-has-focus-visible/account-menu:opacity-100",
+                    getAccountMenuOpen() && "pointer-events-auto opacity-100",
+                  )}
                   showFriendsNotificationBubble={showFriendsNotificationBubble()}
                 />
               </div>
@@ -263,9 +256,11 @@ function WebNav(): JSXElement {
 
 function DesktopNav(): JSXElement {
   const buttonClass = () =>
-    cn("aspect-square", { "opacity-(--nav-focus-opacity)": getFocus() });
+    cn("aspect-square aria-[current=page]:text-main", {
+      "opacity-(--nav-focus-opacity)": isFocusMode(),
+    });
 
-  createEffectOn(getSnapshot, (snapshot) => {
+  createEffectOn(getUserData, (snapshot) => {
     setAnimatedLevel(getLevelFromTotalXp(snapshot?.xp ?? 0));
   });
 
@@ -277,55 +272,48 @@ function DesktopNav(): JSXElement {
       <Button
         variant="text"
         fa={{ icon: "fa-keyboard", fixedWidth: true }}
-        router-link
-        href="/"
+        to="/"
+        activeOptions={{ exact: true }}
         class={buttonClass()}
-        active={getActivePage() === "test"}
         balloon={{ text: "typing test", position: "down" }}
         onClick={() => {
-          if (getActivePage() === "test") restartTestEvent.dispatch();
+          if (getRoutePage() === "test") void restartTest();
         }}
       />
       <Button
         variant="text"
         fa={{ icon: "fa-chart-line", fixedWidth: true }}
-        router-link
-        href="/account"
+        to="/account"
         class={buttonClass()}
-        active={getActivePage() === "account"}
         balloon={{ text: "local activity", position: "down" }}
       />
       <Button
         variant="text"
         fa={{ icon: "fa-info", fixedWidth: true }}
-        router-link
-        href="/about"
+        to="/about"
         class={buttonClass()}
-        active={getActivePage() === "about"}
         balloon={{ text: "about", position: "down" }}
       />
       <Button
         variant="text"
         fa={{ icon: "fa-cog", fixedWidth: true }}
-        router-link
-        href="/settings"
+        to="/settings"
         class={buttonClass()}
-        active={getActivePage() === "settings"}
         balloon={{ text: "settings", position: "down" }}
       />
       <div class="grow" data-electron-drag-region></div>
       <AnimePresence exitBeforeEnter>
-        <Show when={getSnapshot()}>
+        <Show when={getUserData()}>
           {(snapshot) => (
             <AccountXpContainer>
               <Button
                 variant="text"
                 class={cn(
                   "h-full hover:**:data-[ui-element='userLevel']:bg-(--themable-button-hover-text)",
-                  { "opacity-(--nav-focus-opacity)": getFocus() },
+                  { "opacity-(--nav-focus-opacity)": isFocusMode() },
                 )}
-                href="/account"
-                router-link
+                to="/account"
+
                 dataset={{ "data-nav-item": "account" }}
                 balloon={{ text: "local profile", position: "down" }}
               >

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  isAnyPopupVisible,
   isObject,
   escapeHTML,
   promiseWithResolvers,
@@ -12,6 +13,19 @@ import { Language } from "@monkeytype/schemas/languages";
 import { getErrorMessage } from "../../src/ts/utils/error";
 
 describe("misc.ts", () => {
+  it("detects an open dialog mounted by a page until it closes", () => {
+    const chart = document.createElement("dialog");
+    document.body.append(chart);
+    try {
+      chart.showModal();
+      expect(isAnyPopupVisible()).toBe(true);
+      chart.close();
+      expect(isAnyPopupVisible()).toBe(false);
+    } finally {
+      chart.remove();
+    }
+  });
+
   describe("getLanguageDisplayString", () => {
     it("should return correctly formatted strings", () => {
       const tests: {

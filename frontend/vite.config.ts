@@ -27,6 +27,7 @@ import { KnownFontName } from "@monkeytype/schemas/fonts";
 import solidPlugin from "vite-plugin-solid";
 import devtools from "solid-devtools/vite";
 import tailwindcss from "@tailwindcss/vite";
+import { workspacePackagesAlias } from "./vite-plugins/workspace-packages";
 
 function getFontsConfig(): string {
   return `\n${Object.keys(Fonts)
@@ -362,87 +363,57 @@ export default defineConfig(({ mode }): UserConfig => {
       open: env["SERVER_OPEN"] !== "false",
       port: 3000,
       host: env["BACKEND_URL"] !== undefined,
-      watch: {
-        //we rebuild the whole contracts package when a file changes
-        //so we only want to watch one file
-        ignored: [/.*\/packages\/contracts\/dist\/(?!configs).*/],
-      },
     },
     resolve: {
-      alias: isDesktop
-        ? [
-            {
-              find: /^(?:\.\.?\/)+auth$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/auth.ts",
-              ),
-            },
-            {
-              find: /^.*\/controllers\/ad-controller$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/ad-controller.ts",
-              ),
-            },
-            {
-              find: /^.*\/controllers\/analytics-controller$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/analytics-controller.ts",
-              ),
-            },
-            {
-              find: /^.*\/legacy-states\/connection$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/connection.ts",
-              ),
-            },
-            {
-              find: /^.*\/firebase$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/firebase.ts",
-              ),
-            },
-            {
-              find: /^.*\/controllers\/route-controller$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/route-controller.ts",
-              ),
-            },
-            {
-              find: /^.*\/sentry$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/sentry.ts",
-              ),
-            },
-            {
-              find: /^.*\/popups\/video-ad-popup$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/video-ad-popup.ts",
-              ),
-            },
-            {
-              find: /^\.\.\/(poetry|wikipedia)$/,
-              replacement: path.resolve(
-                __dirname,
-                "src/ts/desktop/stubs/remote-text.ts",
-              ),
-            },
-          ]
-        : isDevelopment
-          ? []
-          : [
+      alias: [
+        ...workspacePackagesAlias,
+        ...(isDesktop
+          ? [
               {
-                find: /\/constants\/firebase-config$/,
-                replacement: "/constants/firebase-config-live",
+                find: /^.*\/integrations\/ads$/,
+                replacement: path.resolve(
+                  __dirname,
+                  "src/ts/desktop/stubs/ad-controller.ts",
+                ),
               },
-            ],
+              {
+                find: /^.*\/integrations\/analytics$/,
+                replacement: path.resolve(
+                  __dirname,
+                  "src/ts/desktop/stubs/analytics-controller.ts",
+                ),
+              },
+              {
+                find: /^.*\/states\/connection$/,
+                replacement: path.resolve(
+                  __dirname,
+                  "src/ts/desktop/stubs/connection.ts",
+                ),
+              },
+              {
+                find: /^.*\/integrations\/sentry$/,
+                replacement: path.resolve(
+                  __dirname,
+                  "src/ts/desktop/stubs/sentry.ts",
+                ),
+              },
+              {
+                find: /^\.\.\/(poetry|wikipedia)$/,
+                replacement: path.resolve(
+                  __dirname,
+                  "src/ts/desktop/stubs/remote-text.ts",
+                ),
+              },
+            ]
+          : isDevelopment
+            ? []
+            : [
+                {
+                  find: /\/constants\/firebase-config$/,
+                  replacement: "/constants/firebase-config-live",
+                },
+              ]),
+      ],
     },
     clearScreen: false,
     root: "src",

@@ -1,10 +1,6 @@
 import type { Language } from "@monkeytype/schemas/languages";
 import { PresetSchema, type Preset } from "@monkeytype/schemas/presets";
-import type {
-  Mode,
-  PersonalBest,
-  PersonalBests,
-} from "@monkeytype/schemas/shared";
+import type { Mode, PersonalBests } from "@monkeytype/schemas/shared";
 import {
   CustomThemeSchema,
   type CustomTheme,
@@ -16,9 +12,12 @@ import {
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 
-import type { SnapshotResult } from "../constants/default-snapshot";
+import type { NormalizedLocalResult } from "../collections/results";
 
-import { getDesktopPersonalBestDecision } from "./personal-best";
+import {
+  recordDesktopPersonalBest,
+  clearMatchingDesktopPb,
+} from "./personal-best";
 import { normalizeResult } from "./result-normalization";
 
 const legacyStorageKey = "monkeytype.desktop.data.v1";
@@ -31,7 +30,7 @@ export type DesktopData = {
   personalBests: PersonalBests;
   presets: Preset[];
   resultFilterPresets: ResultFilters[];
-  results: SnapshotResult<Mode>[];
+  results: NormalizedLocalResult<Mode>[];
   tags: (UserTag & { active: boolean })[];
   typingStats: {
     timeTyping: number;
@@ -43,7 +42,16 @@ export type DesktopData = {
   maxStreak: number;
 };
 
-type DesktopMetadata = Omit<DesktopData, "results">;
+export type DesktopMetadata = Omit<DesktopData, "results">;
+type DesktopUpdate = Partial<DesktopMetadata> & {
+  appendResult?: NormalizedLocalResult<Mode>;
+};
+type DesktopWrite =
+  | DesktopUpdate
+  | ((
+      current: DesktopMetadata,
+      hasResult: (id: string) => boolean,
+    ) => DesktopUpdate | undefined);
 
 type DesktopDatabase = DBSchema & {
   metadata: {
@@ -52,7 +60,7 @@ type DesktopDatabase = DBSchema & {
   };
   results: {
     key: string;
-    value: SnapshotResult<Mode>;
+    value: NormalizedLocalResult<Mode>;
     indexes: { timestamp: number };
   };
 };
@@ -97,9 +105,11 @@ const metadataFromData = (data: DesktopData): DesktopMetadata => ({
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-const isResultCandidate = (value: unknown): value is SnapshotResult<Mode> => {
+const isResultCandidate = (
+  value: unknown,
+): value is NormalizedLocalResult<Mode> => {
   if (typeof value !== "object" || value === null) return false;
-  const result = value as Partial<SnapshotResult<Mode>>;
+  const result = value as Partial<NormalizedLocalResult<Mode>>;
   return (
     typeof result._id === "string" &&
     result._id.length > 0 &&
@@ -145,7 +155,7 @@ const sanitizeMetadata = (value: unknown): DesktopMetadata => {
   };
 };
 
-const sanitizeResults = (value: unknown): SnapshotResult<Mode>[] =>
+const sanitizeResults = (value: unknown): NormalizedLocalResult<Mode>[] =>
   Array.isArray(value)
     ? value.filter(isResultCandidate).map((result) => normalizeResult(result))
     : [];
@@ -218,45 +228,57 @@ const sanitizeTags = (value: unknown): (UserTag & { active: boolean })[] =>
       })
     : [];
 
+/** Recalculate just this result's category in tags that lost it. */
+function rebuildTagBests(
+  tags: DesktopData["tags"],
+  lost: NormalizedLocalResult<Mode>,
+  remaining: DesktopData["results"],
+): DesktopData["tags"] {
+  return tags.map((tag) => {
+    if (!lost.tags.includes(tag._id) || tag.personalBests === undefined) {
+      return tag;
+    }
+    const bests = structuredClone(tag.personalBests);
+    if (!clearMatchingDesktopPb(bests, lost)) return tag;
+    for (const result of remaining) {
+      if (
+        result.tags.includes(tag._id) &&
+        result.mode === lost.mode &&
+        result.mode2 === lost.mode2 &&
+        result.language === lost.language &&
+        result.difficulty === lost.difficulty &&
+        result.punctuation === lost.punctuation &&
+        result.numbers === lost.numbers &&
+        result.lazyMode === lost.lazyMode
+      ) {
+        recordDesktopPersonalBest(bests, result);
+      }
+    }
+    return { ...tag, personalBests: bests };
+  });
+}
+
+function recordTagBests(
+  tags: DesktopData["tags"],
+  result: NormalizedLocalResult<Mode>,
+): DesktopData["tags"] {
+  return tags.map((tag) => {
+    if (!result.tags.includes(tag._id)) return tag;
+    const bests = structuredClone(
+      tag.personalBests ?? defaultDesktopData().personalBests,
+    );
+    recordDesktopPersonalBest(bests, result);
+    return { ...tag, personalBests: bests };
+  });
+}
+
 const rebuildHistoryMetadata = (
   current: DesktopData,
-  results: SnapshotResult<Mode>[],
+  results: NormalizedLocalResult<Mode>[],
 ): DesktopData => {
   const personalBests = defaultDesktopData().personalBests;
   for (const result of results) {
-    const modeBests = personalBests[result.mode] as Record<
-      string,
-      PersonalBest[]
-    >;
-    const candidates = (modeBests[result.mode2] ??= []);
-    const currentBest = candidates.find(
-      (best) =>
-        (best.punctuation ?? false) === result.punctuation &&
-        (best.numbers ?? false) === result.numbers &&
-        best.difficulty === result.difficulty &&
-        best.language === result.language &&
-        (best.lazyMode ?? false) === result.lazyMode,
-    );
-    if (
-      !getDesktopPersonalBestDecision(result, currentBest?.wpm).isPersonalBest
-    ) {
-      continue;
-    }
-
-    const best: PersonalBest = {
-      acc: result.acc,
-      consistency: result.consistency,
-      difficulty: result.difficulty,
-      language: result.language,
-      lazyMode: result.lazyMode,
-      numbers: result.numbers,
-      punctuation: result.punctuation,
-      raw: result.rawWpm,
-      timestamp: result.timestamp,
-      wpm: result.wpm,
-    };
-    if (currentBest === undefined) candidates.push(best);
-    else Object.assign(currentBest, best);
+    recordDesktopPersonalBest(personalBests, result);
   }
 
   return {
@@ -304,7 +326,7 @@ export class DesktopStorage {
   private readonly dbPromise: Promise<IDBPDatabase<DesktopDatabase>>;
   private readonly legacyStorage: Storage | undefined;
   private cache = defaultDesktopData();
-  private initialized = false;
+  private initialization?: Promise<void>;
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -328,8 +350,24 @@ export class DesktopStorage {
   }
 
   async initialize(): Promise<DesktopData> {
-    if (this.initialized) return this.load();
+    await this.ensureInitialized();
+    return this.load();
+  }
 
+  async read<K extends keyof DesktopData>(field: K): Promise<DesktopData[K]> {
+    await this.ensureInitialized();
+    return structuredClone(this.cache[field]);
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    this.initialization ??= this.readInitialData().catch((error: unknown) => {
+      this.initialization = undefined;
+      throw error;
+    });
+    await this.initialization;
+  }
+
+  private async readInitialData(): Promise<void> {
     const database = await this.dbPromise;
     const [storedMetadata, storedResults] = await Promise.all([
       database.get("metadata", metadataKey),
@@ -350,47 +388,57 @@ export class DesktopStorage {
       };
     }
 
-    this.initialized = true;
-    const initializedData = this.load();
     dispatchUpdatedEvent();
-    return initializedData;
   }
 
   load(): DesktopData {
     return structuredClone(this.cache);
   }
 
-  async save(
-    update: Partial<Omit<DesktopData, "results">> & {
-      appendResult?: SnapshotResult<Mode>;
-    },
-  ): Promise<void> {
+  async save(update: DesktopWrite): Promise<void> {
     return this.enqueue(async () => {
       const database = await this.dbPromise;
-      const { appendResult, ...fields } = update;
+      const change =
+        typeof update === "function"
+          ? update(structuredClone(metadataFromData(this.cache)), (id) =>
+              this.cache.results.some((item) => item._id === id),
+            )
+          : update;
+      if (change === undefined) return;
+      const { appendResult, ...fields } = change;
       const next: DesktopData = { ...this.cache, ...fields };
+      const result =
+        appendResult === undefined ? undefined : normalizeResult(appendResult);
+      if (result !== undefined) {
+        next.results = [...this.cache.results, result];
+        next.tags = recordTagBests(next.tags, result);
+      }
+      const metadata = structuredClone(metadataFromData(next));
       const transaction = database.transaction(
         ["metadata", "results"],
         "readwrite",
       );
-
-      if (appendResult !== undefined) {
-        const normalized = normalizeResult(appendResult);
-        await transaction.objectStore("results").put(normalized);
-        next.results = [...this.cache.results, normalized];
-      }
-      await transaction
-        .objectStore("metadata")
-        .put(metadataFromData(next), metadataKey);
-      await transaction.done;
+      await Promise.all([
+        transaction.objectStore("metadata").put(metadata, metadataKey),
+        result === undefined
+          ? undefined
+          : transaction.objectStore("results").put(result),
+        transaction.done,
+      ]);
       this.cache = next;
       dispatchUpdatedEvent();
     });
   }
 
-  async replace(data: DesktopData): Promise<void> {
+  async replace(
+    replacement: DesktopData | ((data: DesktopData) => DesktopData),
+  ): Promise<void> {
     return this.enqueue(async () => {
       const database = await this.dbPromise;
+      const data =
+        typeof replacement === "function"
+          ? replacement(this.load())
+          : replacement;
       const sanitized: DesktopData = {
         ...sanitizeMetadata(data),
         results: sanitizeResults(data.results),
@@ -407,7 +455,12 @@ export class DesktopStorage {
       const results = this.cache.results.filter(
         (result) => result._id !== resultId,
       );
+      const removed = this.cache.results.find(
+        (result) => result._id === resultId,
+      );
+      if (removed === undefined) return;
       const next = rebuildHistoryMetadata(this.cache, results);
+      next.tags = rebuildTagBests(next.tags, removed, results);
       const transaction = database.transaction(
         ["metadata", "results"],
         "readwrite",
@@ -429,13 +482,30 @@ export class DesktopStorage {
 
       const updated = { ...result, tags: [...tags] };
       const database = await this.dbPromise;
-      await database.put("results", updated);
-      this.cache = {
+      const next = {
         ...this.cache,
         results: this.cache.results.map((item) =>
           item._id === resultId ? updated : item,
         ),
       };
+      const removed = result.tags.filter((id) => !tags.includes(id));
+      const added = tags.filter((id) => !result.tags.includes(id));
+      next.tags = rebuildTagBests(
+        next.tags,
+        { ...result, tags: removed },
+        next.results,
+      );
+      next.tags = recordTagBests(next.tags, { ...result, tags: added });
+      const transaction = database.transaction(
+        ["metadata", "results"],
+        "readwrite",
+      );
+      await transaction.objectStore("results").put(updated);
+      await transaction
+        .objectStore("metadata")
+        .put(metadataFromData(next), metadataKey);
+      await transaction.done;
+      this.cache = next;
       dispatchUpdatedEvent();
     });
   }
@@ -447,6 +517,10 @@ export class DesktopStorage {
       const next: DesktopData = {
         ...this.cache,
         personalBests: empty.personalBests,
+        tags: this.cache.tags.map((tag) => ({
+          ...tag,
+          personalBests: empty.personalBests,
+        })),
         results: [],
         typingStats: empty.typingStats,
         xp: 0,
@@ -464,7 +538,11 @@ export class DesktopStorage {
   }
 
   private async enqueue(operation: () => Promise<void>): Promise<void> {
-    const queued = this.writeQueue.then(operation, operation);
+    const run = async (): Promise<void> => {
+      await this.ensureInitialized();
+      await operation();
+    };
+    const queued = this.writeQueue.then(run, run);
     this.writeQueue = queued.catch(() => undefined);
     return queued;
   }
@@ -502,16 +580,18 @@ const getDesktopStorage = (): DesktopStorage =>
 export const initializeDesktopStorage = async (): Promise<DesktopData> =>
   getDesktopStorage().initialize();
 
+export const readDesktopField = async <K extends keyof DesktopData>(
+  field: K,
+): Promise<DesktopData[K]> => getDesktopStorage().read(field);
+
 export const loadDesktopData = (): DesktopData => getDesktopStorage().load();
 
-export const saveDesktopData = async (
-  update: Partial<Omit<DesktopData, "results">> & {
-    appendResult?: SnapshotResult<Mode>;
-  },
-): Promise<void> => getDesktopStorage().save(update);
+export const saveDesktopData = async (update: DesktopWrite): Promise<void> =>
+  getDesktopStorage().save(update);
 
-export const replaceDesktopData = async (data: DesktopData): Promise<void> =>
-  getDesktopStorage().replace(data);
+export const replaceDesktopData = async (
+  data: DesktopData | ((current: DesktopData) => DesktopData),
+): Promise<void> => getDesktopStorage().replace(data);
 
 export const deleteDesktopResult = async (resultId: string): Promise<void> =>
   getDesktopStorage().deleteResult(resultId);

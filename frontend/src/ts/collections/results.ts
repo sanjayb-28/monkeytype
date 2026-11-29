@@ -1,3 +1,6 @@
+import { Result, XpBreakdown } from "@monkeytype/schemas/results";
+import { FunboxName } from "@monkeytype/schemas/configs";
+import { Language } from "@monkeytype/schemas/languages";
 import { Difficulty, Mode, Mode2 } from "@monkeytype/schemas/shared";
 import { ResultFilters } from "@monkeytype/schemas/users";
 import { queryCollectionOptions } from "@tanstack/query-db-collection";
@@ -20,43 +23,98 @@ import {
   useLiveQuery,
 } from "@tanstack/solid-db";
 import { queryOptions } from "@tanstack/solid-query";
-import { Accessor, createMemo } from "solid-js";
+import { Accessor, createMemo, createRoot, createSignal } from "solid-js";
 import Ape from "../ape";
-import { SnapshotResult } from "../constants/default-snapshot";
 import { createEffectOn } from "../hooks/effects";
 import { queryClient } from "../queries";
 import { baseKey } from "../queries/utils/keys";
-import { isAuthenticated } from "../states/core";
-import { getLastResult, setLastResult } from "../states/snapshot";
+import { isAuthenticated } from "../auth/state";
 import {
-  getActiveTagsOnce,
+  areTagsLoaded,
+  getActiveTags,
+  getTags,
   getLocalTagPB,
-  getTagsOnce,
+  loadTags,
   reconcileLocalTagPB,
   saveLocalTagPB,
-  useActiveTagsLiveQuery,
-} from "./tags";
-import { applyIdWorkaround } from "./utils/misc";
+} from "../queries/tags";
+import {
+  blockingDownloadOptions,
+  isDownloaded,
+  waitForDownload,
+} from "./utils/blocking-download";
 import { getConfig } from "../config/store";
 import { getMode2 } from "../utils/misc";
+import { keepForever } from "./utils/misc";
 import { getCurrentQuote } from "../states/test";
+import {
+  addXp,
+  getUserData,
+  recordResult,
+  recordResultStats,
+  setStreak,
+} from "../queries/user";
+import { incrementTestActivity } from "../states/test-activity";
 import { removeLanguageSize } from "../utils/strings";
 import { normalizeResult } from "../desktop/result-normalization";
 import { envConfig } from "virtual:env-config";
 
+export type NormalizedLocalResult<M extends Mode> = Omit<
+  Result<M>,
+  | "bailedOut"
+  | "blindMode"
+  | "lazyMode"
+  | "difficulty"
+  | "funbox"
+  | "language"
+  | "numbers"
+  | "punctuation"
+  | "quoteLength"
+  | "restartCount"
+  | "incompleteTestSeconds"
+  | "afkDuration"
+  | "tags"
+> & {
+  bailedOut: boolean;
+  blindMode: boolean;
+  lazyMode: boolean;
+  difficulty: Difficulty;
+  funbox: FunboxName[];
+  language: Language;
+  numbers: boolean;
+  punctuation: boolean;
+  quoteLength: number;
+  restartCount: number;
+  incompleteTestSeconds: number;
+  afkDuration: number;
+  tags: string[];
+  stopOnLetter?: boolean;
+  //calculated values
+  words: number;
+  timeTyping: number;
+  dayTimestamp: number;
+};
+
+// set from the first results fetch and on each save
+const [getLastResult, setLastResult] = createSignal<
+  NormalizedLocalResult<Mode> | undefined
+>(undefined);
+/** The user's latest saved result. */
+export { getLastResult };
+
 export type ResultsQueryState = {
-  difficulty: SnapshotResult<Mode>["difficulty"][];
-  pb: SnapshotResult<Mode>["isPb"][];
-  mode: SnapshotResult<Mode>["mode"][];
+  difficulty: NormalizedLocalResult<Mode>["difficulty"][];
+  pb: NormalizedLocalResult<Mode>["isPb"][];
+  mode: NormalizedLocalResult<Mode>["mode"][];
   words: ("10" | "25" | "50" | "100" | "custom")[];
   time: ("15" | "30" | "60" | "120" | "custom")[];
-  punctuation: SnapshotResult<Mode>["punctuation"][];
-  numbers: SnapshotResult<Mode>["numbers"][];
-  timestamp: SnapshotResult<Mode>["timestamp"];
-  quoteLength: SnapshotResult<Mode>["quoteLength"][];
-  tags: SnapshotResult<Mode>["tags"];
-  funbox: SnapshotResult<Mode>["funbox"];
-  language: SnapshotResult<Mode>["language"][];
+  punctuation: NormalizedLocalResult<Mode>["punctuation"][];
+  numbers: NormalizedLocalResult<Mode>["numbers"][];
+  timestamp: NormalizedLocalResult<Mode>["timestamp"];
+  quoteLength: NormalizedLocalResult<Mode>["quoteLength"][];
+  tags: NormalizedLocalResult<Mode>["tags"];
+  funbox: NormalizedLocalResult<Mode>["funbox"];
+  language: NormalizedLocalResult<Mode>["language"][];
 };
 
 const queryKeys = {
@@ -137,7 +195,7 @@ export function useResultStatsLiveQuery(
 export async function getResultsQueryOnce(options: {
   queryState: Accessor<ResultsQueryState | undefined>;
   sorting: Accessor<{
-    field: keyof SnapshotResult<Mode>;
+    field: keyof NormalizedLocalResult<Mode>;
     direction: "asc" | "desc";
   }>;
 }) {
@@ -154,7 +212,7 @@ export async function getResultsQueryOnce(options: {
 }
 
 /**
- * get list of SnapshotResults for the current result selection
+ * get list of NormalizedLocalResult for the current result selection
  * @param queryState
  * @returns
  */
@@ -162,7 +220,7 @@ export async function getResultsQueryOnce(options: {
 export function useResultsLiveQuery(options: {
   queryState: Accessor<ResultsQueryState | undefined>;
   sorting: Accessor<{
-    field: keyof SnapshotResult<Mode>;
+    field: keyof NormalizedLocalResult<Mode>;
     direction: "asc" | "desc";
   }>;
   limit: Accessor<number>;
@@ -181,18 +239,18 @@ export function useResultsLiveQuery(options: {
   });
 }
 
-const resultsCollection = createCollection(
-  queryCollectionOptions({
+const resultsCollection = createCollection({
+  ...queryCollectionOptions({
+    ...keepForever,
+    ...blockingDownloadOptions,
+    networkMode: envConfig.isDesktop ? "always" : "online",
     staleTime: Infinity,
-    gcTime: Infinity, //remove when __nonReactive is removed
     queryKey: queryKeys.root(),
     enabled: () => isAuthenticated() || envConfig.isDesktop,
     queryFn: async () => {
       if (envConfig.isDesktop) {
-        const { initializeDesktopStorage, loadDesktopData } =
-          await import("../desktop/storage");
-        await initializeDesktopStorage();
-        const results = loadDesktopData().results;
+        const { readDesktopField } = await import("../desktop/storage");
+        const results = await readDesktopField("results");
         if (getLastResult() === undefined && results.length > 0) {
           const lastResult = results.reduce((acc, cur) =>
             acc.timestamp < cur.timestamp ? cur : acc,
@@ -201,8 +259,11 @@ const resultsCollection = createCollection(
         }
         return results;
       }
-      const tagIds = await getTagsOnce();
-      const knownTagIds = new Set([...tagIds.map((it) => it._id)]);
+      // drops deleted tags from the results; skipped until the tags are
+      // loaded, rather than dropping every tag
+      const knownTagIds = areTagsLoaded()
+        ? new Set(getTags().map((it) => it._id))
+        : undefined;
       //const options = parseLoadSubsetOptions(ctx.meta?.loadSubsetOptions);
 
       const response = await Ape.results.get({
@@ -213,9 +274,9 @@ const resultsCollection = createCollection(
         throw new Error(`Error fetching results:${response.body.message}`);
       }
 
-      const results = response.body.data
-        .map((result) => normalizeResult(result, knownTagIds))
-        .map(applyIdWorkaround);
+      const results = response.body.data.map((result) =>
+        normalizeResult(result, knownTagIds),
+      );
 
       if (getLastResult() === undefined && results.length > 0) {
         const lastResult = results.reduce((acc, cur) =>
@@ -228,7 +289,8 @@ const resultsCollection = createCollection(
     queryClient,
     getKey: (it) => it._id,
   }),
-);
+  ...keepForever,
+});
 
 resultsCollection.createIndex((row) => row.timestamp, {
   indexType: BTreeIndex,
@@ -243,7 +305,7 @@ type ActionType = {
     afterUpdate?: (params: { tagPbs: string[] }) => void;
   };
   insertLocalResult: {
-    result: SnapshotResult<Mode>;
+    result: NormalizedLocalResult<Mode>;
   };
   deleteLocalTag: {
     tagId: string;
@@ -291,7 +353,7 @@ const actions = {
         );
       });
 
-      resultsCollection.utils.writeUpdate({
+      await resultsCollection.utils.writeUpdate({
         _id: resultId,
         tags: newTagIds,
       });
@@ -301,7 +363,7 @@ const actions = {
   }),
   insertLocalResult: createOptimisticAction<ActionType["insertLocalResult"]>({
     onMutate: ({ result }) => {
-      resultsCollection.utils.writeInsert(normalizeResult(result));
+      void resultsCollection.utils.writeInsert(normalizeResult(result));
     },
     mutationFn: async () => {
       //we don't sync the changes back to the backend here, it is done already
@@ -313,7 +375,7 @@ const actions = {
       for (const result of [...resultsCollection.values()].filter((it) =>
         it.tags.includes(tagId),
       )) {
-        resultsCollection.utils.writeUpdate({
+        void resultsCollection.utils.writeUpdate({
           ...result,
           tags: result.tags.filter((it) => it !== tagId),
         });
@@ -353,29 +415,12 @@ export async function updateTags(
     );
     await updateDesktopResultTags(params.resultId, params.newTagIds);
     if (resultsCollection.isReady()) {
-      resultsCollection.utils.writeUpdate({
+      await resultsCollection.utils.writeUpdate({
         _id: params.resultId,
         tags: params.newTagIds,
       });
     }
-    const results = loadDesktopData().results;
-    const tagsToUpdate = [
-      ...params.currentTagIds.filter((tag) => !params.newTagIds.includes(tag)),
-      ...params.newTagIds.filter((tag) => !params.currentTagIds.includes(tag)),
-    ];
-    for (const tagId of tagsToUpdate) {
-      reconcileLocalTagPB(
-        tagId,
-        result.mode,
-        result.mode2,
-        result.punctuation,
-        result.numbers,
-        result.language,
-        result.difficulty,
-        result.lazyMode,
-        results,
-      );
-    }
+    await loadTags();
     params.afterUpdate?.({ tagPbs });
     return;
   }
@@ -423,7 +468,7 @@ export async function updateTags(
   }
 
   const transaction = actions.updateTags(params);
-  await transaction.isPersisted.promise;
+  await transaction.when("settled");
 }
 
 export async function insertLocalResult(
@@ -434,40 +479,71 @@ export async function insertLocalResult(
     return;
   }
   const transaction = actions.insertLocalResult(params);
-  await transaction.isPersisted.promise;
+  await transaction.when("settled");
+}
+
+export type SaveLocalResultData = {
+  xp?: number;
+  xpBreakdown?: XpBreakdown;
+  streak?: number;
+  result?: NormalizedLocalResult<Mode>;
+  isPb?: boolean;
+};
+
+/** Saves a finished test locally: the results list, last result and user. */
+export async function saveLocalResult(
+  data: SaveLocalResultData,
+): Promise<void> {
+  if (envConfig.isDesktop) {
+    const { saveDesktopData } = await import("../desktop/storage");
+    let saved = false;
+    await saveDesktopData((local, hasResult) => {
+      const result = data.result;
+      // A retry of a committed test cannot duplicate progress or history.
+      if (result !== undefined && hasResult(result._id)) {
+        return undefined;
+      }
+      if (result !== undefined) {
+        recordResultStats(local, result, { isPb: data.isPb ?? false });
+      }
+      saved = true;
+      return {
+        appendResult: result,
+        personalBests: local.personalBests,
+        typingStats: local.typingStats,
+        xp: local.xp + (data.xp ?? 0),
+        streak: data.streak ?? local.streak,
+        maxStreak: Math.max(local.maxStreak, data.streak ?? 0),
+      };
+    });
+    if (!saved) return;
+    if (data.result !== undefined && data.result.tags.length > 0) {
+      await loadTags();
+    }
+  }
+
+  if (getUserData() === undefined) return;
+
+  if (data.result !== undefined) {
+    void insertLocalResult({ result: data.result });
+    setLastResult(data.result);
+    recordResult(data.result, { isPb: data.isPb ?? false });
+    incrementTestActivity(data.result.timestamp);
+  }
+
+  if (data.streak !== undefined) setStreak(data.streak);
+  if (data.xp !== undefined) addXp(data.xp, data.xpBreakdown);
 }
 
 export async function deleteLocalTag(
   params: ActionType["deleteLocalTag"],
 ): Promise<void> {
-  if (envConfig.isDesktop) {
-    const { loadDesktopData, replaceDesktopData } =
-      await import("../desktop/storage");
-    const data = loadDesktopData();
-    await replaceDesktopData({
-      ...data,
-      results: data.results.map((result) => ({
-        ...result,
-        tags: result.tags.filter((tag) => tag !== params.tagId),
-      })),
-    });
-    if (resultsCollection.isReady()) {
-      for (const result of resultsCollection.values()) {
-        if (!result.tags.includes(params.tagId)) continue;
-        resultsCollection.utils.writeUpdate({
-          _id: result._id,
-          tags: result.tags.filter((tag) => tag !== params.tagId),
-        });
-      }
-    }
-    return;
-  }
   if (!resultsCollection.isReady()) {
     //not loaded yet, don't need to update
     return;
   }
   const transaction = actions.deleteLocalTag(params);
-  await transaction.isPersisted.promise;
+  await transaction.when("settled");
 }
 
 // oxlint-disable-next-line typescript/explicit-function-return-type
@@ -592,10 +668,11 @@ function timestampFilter(val: ResultFilters["date"]): number {
 export const getSingleResultQueryOptions = (_id: string) =>
   queryOptions({
     queryKey: queryKeys.fullResult(_id),
+    networkMode: envConfig.isDesktop ? "always" : "online",
     queryFn: async () => {
       if (envConfig.isDesktop) {
-        const { loadDesktopData } = await import("../desktop/storage");
-        const result = loadDesktopData().results.find(
+        const { readDesktopField } = await import("../desktop/storage");
+        const result = (await readDesktopField("results")).find(
           (candidate) => candidate._id === _id,
         );
         if (result === undefined) throw new Error("Local result not found");
@@ -608,7 +685,7 @@ export const getSingleResultQueryOptions = (_id: string) =>
       }
       return response.body.data;
     },
-    staleTime: Infinity,
+    staleTime: envConfig.isDesktop ? 0 : Infinity,
   });
 
 export type CurrentSettingsFilter = {
@@ -638,9 +715,7 @@ export function useUserAverage10LiveQuery(options: {
     };
   });
 
-  const activeTagsQuery = useActiveTagsLiveQuery();
-
-  return useLiveQuery((q) => {
+  const average = useLiveQuery((q) => {
     //disable query
     if (!isAuthenticated() && !envConfig.isDesktop) return undefined;
     if (!options.isEnabled()) return undefined;
@@ -649,7 +724,7 @@ export function useUserAverage10LiveQuery(options: {
       .from({
         //we use sub-query to filter first and then aggregate
         last10: buildSettingsResultsQuery(settingsFilter(), {
-          tagIds: activeTagsQuery().map((it) => it._id),
+          tagIds: getActiveTags().map((it) => it._id),
         })
           .orderBy(({ r }) => r.timestamp, "desc")
           .limit(10),
@@ -657,38 +732,20 @@ export function useUserAverage10LiveQuery(options: {
       .select(({ last10 }) => ({ wpm: avg(last10.wpm), acc: avg(last10.acc) }))
       .findOne();
   });
+
+  //a single-result live query represents its empty state as an empty array
+  return createMemo(() => {
+    const row = average();
+    if (row === undefined || Array.isArray(row)) return undefined;
+    return row;
+  });
 }
 
 export async function getUserAverage10Once(
   options: CurrentSettingsFilter,
 ): Promise<{ wpm: number; acc: number }> {
-  if (envConfig.isDesktop) {
-    const { loadDesktopData } = await import("../desktop/storage");
-    const data = loadDesktopData();
-    const activeTagIds = data.tags
-      .filter((tag) => tag.active)
-      .map((tag) => tag._id);
-    const results = getDesktopResultsForSettings(
-      data.results,
-      options,
-      activeTagIds,
-    )
-      .sort((left, right) => right.timestamp - left.timestamp)
-      .slice(0, 10);
-    if (results.length === 0) return { wpm: 0, acc: 0 };
-    return {
-      wpm:
-        results.reduce((total, result) => total + result.wpm, 0) /
-        results.length,
-      acc:
-        results.reduce((total, result) => total + result.acc, 0) /
-        results.length,
-    };
-  }
-
-  //exit early if there is no user. Don't init the result collection
-  if (!isAuthenticated()) return { wpm: 0, acc: 0 };
-  const tagIds = (await getActiveTagsOnce()).map((it) => it._id);
+  if (!isAuthenticated() && !envConfig.isDesktop) return { wpm: 0, acc: 0 };
+  const tagIds = getActiveTags().map((it) => it._id);
 
   const result = await queryOnce((q) =>
     q
@@ -708,27 +765,8 @@ export async function getUserAverage10Once(
 export async function getUserDailyBestOnce(
   options: CurrentSettingsFilter,
 ): Promise<{ wpm: number; acc: number }> {
-  if (envConfig.isDesktop) {
-    const { loadDesktopData } = await import("../desktop/storage");
-    const data = loadDesktopData();
-    const activeTagIds = data.tags
-      .filter((tag) => tag.active)
-      .map((tag) => tag._id);
-    const newestEligible = getDesktopResultsForSettings(
-      data.results,
-      options,
-      activeTagIds,
-    )
-      .filter((result) => result.timestamp >= Date.now() - 24 * 60 * 60 * 1000)
-      .sort((left, right) => right.wpm - left.wpm)[0];
-    return newestEligible === undefined
-      ? { wpm: 0, acc: 0 }
-      : { wpm: newestEligible.wpm, acc: newestEligible.acc };
-  }
-
-  //exit early if there is no user. Don't init the result collection
-  if (!isAuthenticated()) return { wpm: 0, acc: 0 };
-  const tagIds = (await getActiveTagsOnce()).map((it) => it._id);
+  if (!isAuthenticated() && !envConfig.isDesktop) return { wpm: 0, acc: 0 };
+  const tagIds = getActiveTags().map((it) => it._id);
 
   const result = await queryOnce(() =>
     buildSettingsResultsQuery(options, { tagIds })
@@ -739,25 +777,6 @@ export async function getUserDailyBestOnce(
   );
 
   return result ?? { wpm: 0, acc: 0 };
-}
-
-function getDesktopResultsForSettings(
-  results: SnapshotResult<Mode>[],
-  options: CurrentSettingsFilter,
-  activeTagIds: string[] = [],
-): SnapshotResult<Mode>[] {
-  return results.filter(
-    (result) =>
-      result.mode === options.mode &&
-      result.mode2 === options.mode2 &&
-      result.punctuation === options.punctuation &&
-      result.numbers === options.numbers &&
-      result.language === options.language &&
-      result.difficulty === options.difficulty &&
-      result.lazyMode === options.lazyMode &&
-      (activeTagIds.length === 0 ||
-        activeTagIds.some((tagId) => result.tags.includes(tagId))),
-  );
 }
 
 // oxlint-disable-next-line typescript/explicit-function-return-type
@@ -790,12 +809,14 @@ function buildSettingsResultsQuery(
   return query;
 }
 
+/** Whether the results downloaded (a failed download isn't ready). */
 export function isResultsReady(): boolean {
-  return resultsCollection.isReady();
+  return isDownloaded(resultsCollection);
 }
 
+/** Waits for the results download, throws if it failed (retries a failed one). */
 export async function waitForResultsReady(): Promise<void> {
-  await resultsCollection.stateWhenReady();
+  await waitForDownload(resultsCollection);
 }
 
 export async function refreshDesktopResults(): Promise<void> {
@@ -806,18 +827,40 @@ export async function refreshDesktopResults(): Promise<void> {
 /**
  *
  */
-createEffectOn(isAuthenticated, (hasUser) => {
-  if (hasUser) {
-    void resultsCollection.utils.refetch();
-  }
-});
+createRoot(() =>
+  createEffectOn(isAuthenticated, (hasUser) => {
+    if (hasUser) {
+      void resultsCollection.utils.refetch();
+    } else {
+      setLastResult(undefined);
+    }
+  }),
+);
 
-function getResults(): SnapshotResult<Mode>[] {
+function getResults(): NormalizedLocalResult<Mode>[] {
   return [...resultsCollection.values()];
 }
+
 /**
- * Used for non reactive access. Do not use in Solid components.
+ * Seconds typed in results since `since` (a timestamp): incomplete tests
+ * included, afk time excluded.
  */
-export const __nonReactive = {
-  getResults,
-};
+export async function getSecondsTypedSinceOnce(since: number): Promise<number> {
+  if (!isAuthenticated() && !envConfig.isDesktop) return 0;
+  const results = await queryOnce((q) =>
+    q
+      .from({ r: resultsCollection })
+      .where(({ r }) => gte(r.timestamp, since))
+      .select(({ r }) => ({
+        testDuration: sum(r.testDuration),
+        incompleteTestSeconds: sum(r.incompleteTestSeconds),
+        afkDuration: sum(r.afkDuration),
+      })),
+  );
+  // no results today: no row
+  const totals = results[0];
+  if (totals === undefined) return 0;
+  return (
+    totals.testDuration + totals.incompleteTestSeconds - totals.afkDuration
+  );
+}
